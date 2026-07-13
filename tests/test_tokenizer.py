@@ -34,6 +34,7 @@ def test_simple_tokenizer_special_token_controls():
     assert tokenizer.decode(model_tokens) == "<start_of_text>hello <end_of_text>"
     assert tokenizer.decode(model_tokens, skip_special_tokens=True) == "hello "
     assert tokenizer.decode(model_tokens, stop_at_eos=False).endswith("!!!!!")
+    assert tokenizer.batch_decode(model_tokens.unsqueeze(0)) == ["<start_of_text>hello <end_of_text>"]
 
     body_tokens, body_valid = tokenizer(
         "hello",
@@ -70,6 +71,7 @@ def test_tiktoken_special_token_controls():
     assert tokenizer.decode(model_tokens) == "<|bos|>hello<|eos|>"
     assert tokenizer.decode(model_tokens, skip_special_tokens=True) == "hello"
     assert "<|pad|>" in tokenizer.decode(model_tokens, stop_at_eos=False)
+    assert tokenizer.batch_decode(model_tokens.unsqueeze(0)) == ["<|bos|>hello<|eos|>"]
     unknown_id = tokenizer.vocab_size + 10
     assert tokenizer.decode([tokenizer.bos_token_id, *body, unknown_id, tokenizer.eot_token_id]) == (
         "<|bos|>hello<|eos|>"
@@ -107,3 +109,5 @@ def test_hf_tokenizer_encode_decode_controls_delegate_cleanly():
     assert tokenizer.decode(torch.tensor([10, 2, 99])) == "[10, 2]:False"
     assert tokenizer.decode([10, 2, 99], skip_special_tokens=True) == "[10, 2]:True"
     assert tokenizer.batch_decode([[10, 2, 99], [11]]) == ["[10, 2]:False", "[11]:False"]
+    batch_tokens = torch.tensor([[10, 2, 99], [11, 2, 98]])
+    assert tokenizer.batch_decode(batch_tokens) == ["[10, 2]:False", "[11, 2]:False"]

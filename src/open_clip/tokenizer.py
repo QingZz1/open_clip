@@ -78,6 +78,14 @@ def _to_token_list(tokens: TokenIds) -> List[int]:
     return list(tokens)
 
 
+def _to_token_batch(batch_tokens: BatchTokenIds) -> Iterable[TokenIds]:
+    if isinstance(batch_tokens, torch.Tensor):
+        return batch_tokens.detach().cpu().tolist()
+    if isinstance(batch_tokens, np.ndarray):
+        return batch_tokens.tolist()
+    return batch_tokens
+
+
 def _truncate_at_eos(tokens: TokenIds, eos_token_id: Optional[int], stop_at_eos: bool) -> List[int]:
     tokens = _to_token_list(tokens)
     if stop_at_eos and eos_token_id is not None:
@@ -86,6 +94,37 @@ def _truncate_at_eos(tokens: TokenIds, eos_token_id: Optional[int], stop_at_eos:
         except ValueError:
             pass
     return tokens
+
+
+def _decode_with_backend(
+        backend,
+        tokens: TokenIds,
+        eos_token_id: Optional[int],
+        skip_special_tokens: bool,
+        stop_at_eos: bool,
+) -> str:
+    tokens = _truncate_at_eos(tokens, eos_token_id, stop_at_eos)
+    return backend.decode(tokens, skip_special_tokens=skip_special_tokens)
+
+
+def _batch_decode_with_backend(
+        backend,
+        batch_tokens: BatchTokenIds,
+        eos_token_id: Optional[int],
+        skip_special_tokens: bool,
+        stop_at_eos: bool,
+) -> List[str]:
+    batch_tokens = _to_token_batch(batch_tokens)
+    batch_tokens = [
+        _truncate_at_eos(tokens, eos_token_id, stop_at_eos)
+        for tokens in batch_tokens
+    ]
+    return backend.batch_decode(batch_tokens, skip_special_tokens=skip_special_tokens)
+
+
+def _get_pad_fill_id(pad_token_id: Optional[int]) -> int:
+    """Use the reserved pad id when present, otherwise preserve the historical id-0 fill."""
+    return 0 if pad_token_id is None else pad_token_id
 
 
 def _pad_token_sequences(
@@ -331,6 +370,7 @@ class SimpleTokenizer(object):
             skip_special_tokens: bool = False,
             stop_at_eos: bool = True,
     ) -> List[str]:
+        batch_tokens = _to_token_batch(batch_tokens)
         return [
             self.decode(tokens, skip_special_tokens=skip_special_tokens, stop_at_eos=stop_at_eos)
             for tokens in batch_tokens
@@ -672,7 +712,7 @@ class HFTokenizer:
             tokens = self.tokenizer.encode(text, add_special_tokens=add_special_tokens)
 
         if self.strip_sep_token and self.tokenizer.sep_token_id in tokens:
-            fill_id = 0 if self.pad_token_id is None else self.pad_token_id
+            fill_id = _get_pad_fill_id(self.pad_token_id)
             tokens = [fill_id if token == self.tokenizer.sep_token_id else token for token in tokens]
         return tokens
 
@@ -682,8 +722,13 @@ class HFTokenizer:
             skip_special_tokens: bool = False,
             stop_at_eos: bool = True,
     ) -> str:
-        tokens = _truncate_at_eos(tokens, self.eot_token_id, stop_at_eos)
-        return self.tokenizer.decode(tokens, skip_special_tokens=skip_special_tokens)
+        return _decode_with_backend(
+            self.tokenizer,
+            tokens,
+            self.eot_token_id,
+            skip_special_tokens,
+            stop_at_eos,
+        )
 
     def batch_decode(
             self,
@@ -691,11 +736,13 @@ class HFTokenizer:
             skip_special_tokens: bool = False,
             stop_at_eos: bool = True,
     ) -> List[str]:
-        batch_tokens = [
-            _truncate_at_eos(tokens, self.eot_token_id, stop_at_eos)
-            for tokens in batch_tokens
-        ]
-        return self.tokenizer.batch_decode(batch_tokens, skip_special_tokens=skip_special_tokens)
+        return _batch_decode_with_backend(
+            self.tokenizer,
+            batch_tokens,
+            self.eot_token_id,
+            skip_special_tokens,
+            stop_at_eos,
+        )
 
     def __call__(
             self,
@@ -743,8 +790,7 @@ class HFTokenizer:
             attn_mask = encoded.attention_mask.bool() if (pad and output_mask) else None
 
             if self.strip_sep_token:
-                # pad_token_id can legitimately be None (no reserved pad token); fall back to the historical 0.
-                fill_id = 0 if self.pad_token_id is None else self.pad_token_id
+                fill_id = _get_pad_fill_id(self.pad_token_id)
                 if pad:
                     sep_positions = input_ids == self.tokenizer.sep_token_id
                     input_ids = torch.where(
@@ -808,7 +854,7 @@ class HFTokenizer:
             return [torch.tensor(tokens, dtype=torch.long) for tokens in encoded]
 
         if not add_special_tokens:
-            fill_id = 0 if self.pad_token_id is None else self.pad_token_id
+            fill_id = _get_pad_fill_id(self.pad_token_id)
             return _pad_token_sequences(encoded, context_length, pad_token_id=fill_id)
 
         # Create result tensor and handle padding + class token
@@ -913,8 +959,13 @@ class SigLipTokenizer:
             skip_special_tokens: bool = False,
             stop_at_eos: bool = True,
     ) -> str:
-        tokens = _truncate_at_eos(tokens, self.eot_token_id, stop_at_eos)
-        return self.tokenizer.decode(tokens, skip_special_tokens=skip_special_tokens)
+        return _decode_with_backend(
+            self.tokenizer,
+            tokens,
+            self.eot_token_id,
+            skip_special_tokens,
+            stop_at_eos,
+        )
 
     def batch_decode(
             self,
@@ -922,11 +973,13 @@ class SigLipTokenizer:
             skip_special_tokens: bool = False,
             stop_at_eos: bool = True,
     ) -> List[str]:
-        batch_tokens = [
-            _truncate_at_eos(tokens, self.eot_token_id, stop_at_eos)
-            for tokens in batch_tokens
-        ]
-        return self.tokenizer.batch_decode(batch_tokens, skip_special_tokens=skip_special_tokens)
+        return _batch_decode_with_backend(
+            self.tokenizer,
+            batch_tokens,
+            self.eot_token_id,
+            skip_special_tokens,
+            stop_at_eos,
+        )
 
     def __call__(
             self,
@@ -1050,6 +1103,7 @@ class TikTokenTokenizer:
             skip_special_tokens: bool = False,
             stop_at_eos: bool = True,
     ) -> List[str]:
+        batch_tokens = _to_token_batch(batch_tokens)
         return [
             self.decode(tokens, skip_special_tokens=skip_special_tokens, stop_at_eos=stop_at_eos)
             for tokens in batch_tokens
