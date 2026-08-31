@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import requests
 import warnings
 from copy import deepcopy
 from dataclasses import asdict
