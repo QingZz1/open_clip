@@ -56,6 +56,7 @@ training = [
 test = [
     'pytest-split',
     'pytest',
+    'requests',
     'open_clip_torch[training]'
 ]
 
